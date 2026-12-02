@@ -19,7 +19,7 @@ import javax.inject.Inject
  * Redirect following is disabled so a server response cannot redirect these
  * requests to a different host.
  */
-class ServerStatusClient @Inject constructor() {
+class ServerStatusClient(private val tailcat: com.cielshieru.wakey.data.tailcat.TailcatTransport? = null) {
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(TIMEOUT)
         .readTimeout(TIMEOUT)
@@ -30,6 +30,9 @@ class ServerStatusClient @Inject constructor() {
         .build()
 
     suspend fun fetchStatus(baseUrl: String): ServerStatusResponse = withContext(Dispatchers.IO) {
+        if (tailcat?.selected() == true) {
+            return@withContext JsonConfig.instance.decodeFromString<ServerStatusResponse>(tailcat.request("GET", STATUS_PATH))
+        }
         val request = Request.Builder()
             .url(endpointUrl(baseUrl, STATUS_PATH))
             .get()
@@ -44,6 +47,10 @@ class ServerStatusClient @Inject constructor() {
     }
 
     suspend fun requestRefresh(baseUrl: String) = withContext(Dispatchers.IO) {
+        if (tailcat?.selected() == true) {
+            tailcat.request("POST", REFRESH_PATH)
+            return@withContext
+        }
         val request = Request.Builder()
             .url(endpointUrl(baseUrl, REFRESH_PATH))
             .post("".toRequestBody(JSON_MEDIA_TYPE))

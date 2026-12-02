@@ -3,6 +3,8 @@ package com.cielshieru.wakey.ui.settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -242,6 +244,10 @@ fun SettingsScreen(
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val savedServerSettings by viewModel.savedServerSettings.collectAsState()
+    val tailcatState by viewModel.tailcatState.collectAsState()
+    val scanTailcat = rememberLauncherForActivityResult(ScanContract()) { result ->
+        result.contents?.let(viewModel::pairTailcat)
+    }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val navigateBack: () -> Unit = {
@@ -404,6 +410,24 @@ fun SettingsScreen(
             }
 
             if (savedServerSettings.discoveryMode == DiscoveryMode.RemoteServer) {
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                            Text("Use Tailcat", modifier = Modifier.weight(1f))
+                            Switch(checked = tailcatState.enabled, onCheckedChange = viewModel::toggleTailcat)
+                        }
+                        if (tailcatState.enabled) {
+                            Button(onClick = {
+                                scanTailcat.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                                    .setPrompt("Scan the server pairing code").setBeepEnabled(false))
+                            }) { Text("Scan pairing QR code") }
+                            if (tailcatState.pairing) {
+                                OutlinedButton(onClick = viewModel::cancelTailcatPairing) { Text("Cancel pairing") }
+                            }
+                            tailcatState.message?.let { Text(it) }
+                        }
+                    }
+                }
                 item {
                     RemoteServerStatusCard(
                         state = uiState,
