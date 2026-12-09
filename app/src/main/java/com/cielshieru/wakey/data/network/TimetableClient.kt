@@ -37,7 +37,8 @@ import kotlinx.coroutines.withContext
  * (ADR-0007).
  */
 class TimetableClient(
-    private val remoteServerProvider: com.cielshieru.wakey.domain.port.RemoteServerProvider
+    private val remoteServerProvider: com.cielshieru.wakey.domain.port.RemoteServerProvider,
+    private val tailcat: com.cielshieru.wakey.data.tailcat.TailcatTransport? = null
 ) {
 
     sealed interface Result {
@@ -54,12 +55,18 @@ class TimetableClient(
 
     suspend fun fetch(date: LocalDate? = null, endDate: LocalDate? = null): Result = try {
         val remoteServerUrl = remoteServerProvider.remoteServerUrl.first().trim().trimEnd('/')
-        if (remoteServerUrl.isEmpty()) {
+        val selected = tailcat?.selected() == true
+        if (remoteServerUrl.isEmpty() && !selected) {
             Result.Error(
                 IllegalStateException("Timetable remote server URL is not configured")
             )
         } else {
-            val body = withContext(Dispatchers.IO) { httpGet(buildTimetableUrl(remoteServerUrl, date, endDate)) }
+            val url = buildTimetableUrl(if (selected) "http://tailcat" else remoteServerUrl, date, endDate)
+            val body = if (selected) {
+                val parsed = url.toHttpUrlOrNull() ?: throw IllegalArgumentException("Invalid timetable URL")
+                val query = parsed.encodedQuery?.let { "?$it" }.orEmpty()
+                tailcat.request("GET", PATH + query)
+            } else withContext(Dispatchers.IO) { httpGet(url) }
             val response = JsonConfig.instance.decodeFromString<WakeyResponse>(body)
             if (response.schema_version < MIN_SUPPORTED_SCHEMA_VERSION) {
                 Result.Error(

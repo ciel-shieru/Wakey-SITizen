@@ -19,7 +19,28 @@ configurations.configureEach {
     }
 }
 
+val androidSdkDirectory = androidComponents.sdkComponents.sdkDirectory
+val androidNdkVersion = libs.versions.androidNdk.get()
+val tailcatAar = layout.buildDirectory.file("generated/tailcat/tailcat.aar")
+val buildTailcat by tasks.registering(Exec::class) {
+    val localSdkDirectory = androidSdkDirectory
+    val localNdkVersion = androidNdkVersion
+    inputs.dir(rootProject.file("native"))
+    inputs.property("gomobileVersion", libs.versions.gomobile.get())
+    inputs.property("ndkVersion", localNdkVersion)
+    outputs.file(tailcatAar)
+    doFirst {
+        val task = this as Exec
+        val sdk = localSdkDirectory.get().asFile
+        task.environment("ANDROID_HOME", sdk.absolutePath)
+        task.environment("ANDROID_NDK_HOME", sdk.resolve("ndk/$localNdkVersion").absolutePath)
+    }
+    commandLine("bash", rootProject.file("native/build-android.sh"), tailcatAar.get().asFile.absolutePath,
+        libs.versions.gomobile.get(), layout.buildDirectory.dir("tailcat-work").get().asFile.absolutePath)
+}
+
 android {
+    ndkVersion = androidNdkVersion
     namespace = "com.cielshieru.wakey"
     compileSdk = 37
 
@@ -70,6 +91,8 @@ android {
 }
 
 dependencies {
+    implementation(files(tailcatAar).builtBy(buildTailcat))
+    implementation(libs.zxing.embedded)
     // BOM
     implementation(platform(libs.androidx.compose.bom))
 

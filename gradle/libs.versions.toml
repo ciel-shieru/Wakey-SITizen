@@ -1,4 +1,8 @@
 [versions]
+tailcatGo = "1.27.4"
+gomobile = "v0.0.0-20261117202452-47699113848a"
+androidNdk = "29.0.14206865"
+zxingEmbedded = "4.3.0"
 agp = "9.4.1"
 kotlin = "2.4.20"
 ksp = "2.3.10"
@@ -22,6 +26,7 @@ kotlinTest = "2.4.20"
 coreTesting = "1.3.0"
 
 [libraries]
+zxing-embedded = { group = "com.journeyapps", name = "zxing-android-embedded", version.ref = "zxingEmbedded" }
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
 androidx-compose-bom = { group = "androidx.compose", name = "compose-bom", version.ref = "composeBom" }
 androidx-activity-compose = { group = "androidx.activity", name = "activity-compose", version.ref = "activityCompose" }

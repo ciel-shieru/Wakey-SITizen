@@ -48,6 +48,16 @@ annotation class ConcessionPassDataStoreQualifier
 @Module
 @InstallIn(SingletonComponent::class)
 object AppModule {
+    @Provides
+    @Singleton
+    fun provideTailcatStore(data: DataStore<Preferences>): com.cielshieru.wakey.data.tailcat.TailcatStore =
+        com.cielshieru.wakey.data.tailcat.TailcatStore(data)
+
+    @Provides
+    @Singleton
+    fun provideTailcatTransport(store: com.cielshieru.wakey.data.tailcat.TailcatStore, clock: com.cielshieru.wakey.domain.port.Clock): com.cielshieru.wakey.data.tailcat.TailcatTransport =
+        com.cielshieru.wakey.data.tailcat.TailcatTransport(store, clock)
+
 
     @Provides
     @Singleton
@@ -78,8 +88,14 @@ object AppModule {
     @Provides
     @Singleton
     fun provideTimetableClient(
-        remoteServerProvider: RemoteServerProvider
-    ): TimetableClient = TimetableClient(remoteServerProvider)
+        remoteServerProvider: RemoteServerProvider,
+        tailcat: com.cielshieru.wakey.data.tailcat.TailcatTransport
+    ): TimetableClient = TimetableClient(remoteServerProvider, tailcat)
+
+    @Provides
+    @Singleton
+    fun provideServerStatusClient(tailcat: com.cielshieru.wakey.data.tailcat.TailcatTransport): com.cielshieru.wakey.data.network.ServerStatusClient =
+        com.cielshieru.wakey.data.network.ServerStatusClient(tailcat)
 
     @Provides
     @Singleton

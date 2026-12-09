@@ -34,6 +34,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -42,6 +44,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.update
@@ -123,12 +126,46 @@ class SettingsViewModel @Inject constructor(
     private val syncUseCase: SyncOperations,
     private val clock: Clock,
     private val zoneProvider: ZoneProvider,
-    private val serverStatusClient: ServerStatusClient = ServerStatusClient()
+    private val serverStatusClient: ServerStatusClient = ServerStatusClient(),
+    private val tailcatStore: com.cielshieru.wakey.data.tailcat.TailcatStore? = null,
+    private val tailcatTransport: com.cielshieru.wakey.data.tailcat.TailcatTransport? = null
 ) : ViewModel() {
 
     companion object {
         const val AUTO_SAVE_DEBOUNCE_MILLIS = 400L
     }
+
+    data class TailcatUiState(val enabled: Boolean = false, val pairing: Boolean = false, val message: String? = null)
+    private val _tailcatState = MutableStateFlow(TailcatUiState())
+    val tailcatState: StateFlow<TailcatUiState> = _tailcatState.asStateFlow()
+    private var pairingJob: Job? = null
+    private var serverStatusJob: Job? = null
+
+    fun toggleTailcat(enabled: Boolean) {
+        if (!enabled) pairingJob?.cancel()
+        viewModelScope.launch { tailcatStore?.setEnabled(enabled) }
+    }
+
+    fun pairTailcat(qr: String) {
+        pairingJob?.cancel()
+        pairingJob = viewModelScope.launch {
+            _tailcatState.update { it.copy(pairing = true, message = "Waiting for approval on your server…") }
+            try {
+                checkNotNull(tailcatTransport).pair(qr) { requestId ->
+                    _tailcatState.update { it.copy(message = "On the server, run: sit-ics approve $requestId") }
+                }
+                _tailcatState.update { it.copy(pairing = false, message = "Tailcat paired.") }
+                fetchServerStatus()
+            } catch (e: CancellationException) {
+                _tailcatState.update { it.copy(pairing = false, message = null) }
+                throw e
+            } catch (e: Exception) {
+                _tailcatState.update { it.copy(pairing = false, message = e.message ?: "Pairing failed") }
+            }
+        }
+    }
+
+    fun cancelTailcatPairing() { pairingJob?.cancel() }
 
     private var autoSaveJob: Job? = null
     private val configSaveMutex = Mutex()
@@ -146,14 +183,32 @@ class SettingsViewModel @Inject constructor(
     val syncEvent: SharedFlow<SyncEvent> = _syncEvent
 
     init {
+        tailcatStore?.let { store ->
+            viewModelScope.launch {
+                var previous: Boolean? = null
+                store.enabledFlow.distinctUntilChanged().collect { enabled ->
+                    if (!enabled) pairingJob?.cancel()
+                    _tailcatState.update { it.copy(enabled = enabled) }
+                    if (previous != null && previous != enabled) fetchServerStatus()
+                    previous = enabled
+                }
+            }
+        }
         // Track persisted settings independently of editable form state so remote-only
         // actions never appear until Remote Server mode has actually been saved.
         viewModelScope.launch {
             alarmRepository.config.collect { config ->
-                _savedServerSettings.value = SavedServerSettings(
+                if (config.discoveryMode != DiscoveryMode.RemoteServer) pairingJob?.cancel()
+                val saved = SavedServerSettings(
                     discoveryMode = config.discoveryMode,
                     remoteServerUrl = config.remoteServerUrl
                 )
+                if (_savedServerSettings.value != saved) {
+                    serverStatusJob?.cancel()
+                    _uiState.update { it.copy(serverStatus = null, serverStatusError = null,
+                        serverStatusLoading = false, serverRefreshInProgress = false, serverRefreshMessage = null) }
+                    _savedServerSettings.value = saved
+                }
             }
         }
 
@@ -506,9 +561,11 @@ class SettingsViewModel @Inject constructor(
         val saved = _savedServerSettings.value
         if (saved.discoveryMode != DiscoveryMode.RemoteServer) return
 
-        viewModelScope.launch {
+        serverStatusJob?.cancel()
+        serverStatusJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
+                    serverRefreshInProgress = false,
                     serverStatus = null,
                     serverStatusLoading = true,
                     serverStatusError = null,
@@ -517,12 +574,14 @@ class SettingsViewModel @Inject constructor(
             }
             try {
                 val status = serverStatusClient.fetchStatus(saved.remoteServerUrl)
+                coroutineContext.ensureActive()
                 _uiState.update {
                     it.copy(serverStatus = status, serverStatusLoading = false, serverStatusError = null)
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                coroutineContext.ensureActive()
                 _uiState.update {
                     it.copy(
                         serverStatusLoading = false,
@@ -537,9 +596,11 @@ class SettingsViewModel @Inject constructor(
         val saved = _savedServerSettings.value
         if (saved.discoveryMode != DiscoveryMode.RemoteServer) return
 
-        viewModelScope.launch {
+        serverStatusJob?.cancel()
+        serverStatusJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
+                    serverStatusLoading = false,
                     serverRefreshInProgress = true,
                     serverStatusError = null,
                     serverRefreshMessage = null
@@ -547,6 +608,7 @@ class SettingsViewModel @Inject constructor(
             }
             try {
                 serverStatusClient.requestRefresh(saved.remoteServerUrl)
+                coroutineContext.ensureActive()
                 _uiState.update {
                     it.copy(serverRefreshMessage = "Refresh job scheduled.")
                 }
@@ -554,6 +616,7 @@ class SettingsViewModel @Inject constructor(
                 // delay lets the in-memory job start timestamp become visible on GET.
                 delay(300)
                 val status = serverStatusClient.fetchStatus(saved.remoteServerUrl)
+                coroutineContext.ensureActive()
                 _uiState.update {
                     it.copy(
                         serverStatus = status,
@@ -566,6 +629,7 @@ class SettingsViewModel @Inject constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                coroutineContext.ensureActive()
                 _uiState.update {
                     it.copy(
                         serverRefreshInProgress = false,
